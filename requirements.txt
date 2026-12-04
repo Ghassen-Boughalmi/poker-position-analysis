@@ -7,3 +7,6 @@ streamlit
 statsmodels
 scipy
 pytest
+notebook
+ipykernel
+pokerkit
