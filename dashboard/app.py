@@ -228,11 +228,14 @@ a win rate becomes as the number of hands grows.
     st.plotly_chart(style(fig, 340, "margin of error (± bb/100)"), width="stretch")
 
 
-def page_time(hourly):
+def page_time(hourly, summary):
     st.title("When do people play?")
-    st.markdown("Hands played per hour in July 2009, converted to UTC. The data is a 10% "
-                "sample, so the counts are about a tenth of real traffic. iPoker is left out "
-                "because its timestamps have no time zone.")
+    source = summary.get("hourly_source", "10% sample")
+    detail = ("every hand in the dataset" if source == "all files"
+              else "a 10% sample of the data, so the counts are about a tenth of real traffic")
+    st.markdown(f"Hands played per hour in July 2009, converted to UTC, counted from {detail}. "
+                "iPoker is left out because its timestamps have no time zone. Dips can also "
+                "come from gaps in how the dataset was collected, not only from fewer players.")
     sites = sorted(hourly["site_code"].unique())
     chosen = st.multiselect("Poker sites", sites, default=sites,
                             format_func=lambda s: SITE_NAMES.get(s, s))
@@ -322,7 +325,7 @@ def main():
     elif page == "certainty":
         page_certainty(summary)
     elif page == "time":
-        page_time(hourly)
+        page_time(hourly, summary)
     else:
         page_methods(summary, extras)
 

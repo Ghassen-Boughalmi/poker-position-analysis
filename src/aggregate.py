@@ -12,7 +12,8 @@ data/processed/dashboard/:
                    errors clustered by player (same method as notebook 02),
                    plus the ratio clustered / naive SE used to widen the
                    dashboard's filtered CIs.
-  hourly.parquet   hands per hour (UTC) per site, iPoker excluded.
+  hourly.parquet   hands per hour (UTC) per site, iPoker excluded. Taken from
+                   src/timeseries.py (all files) when available.
   summary.json     key numbers for the story page, including a Wald test of
                    whether all seats have the same win rate.
 
@@ -29,14 +30,14 @@ import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 
+from timeseries import TZ_OFFSET_JULY
+
 ROOT = Path(__file__).resolve().parent.parent
 IN_FILE = ROOT / "data" / "processed" / "hands_final.parquet"
 OUT_DIR = ROOT / "data" / "processed" / "dashboard"
 
 ORDER_6 = ["SB", "BB", "UTG", "HJ", "CO", "BTN"]
-# Time-zone abbreviations -> UTC offset in July 2009 (summer time where it applies).
-TZ_OFFSET_JULY = {"ET": -4, "EDT": -4, "EST": -5, "CT": -5, "CDT": -5, "PT": -7, "PDT": -7,
-                  "GMT": 0, "UTC": 0, "WET": 0, "BST": 1, "CET": 1, "CEST": 2, "EET": 2, "EEST": 3}
+HOURLY_ALL = ROOT / "data" / "processed" / "hourly_counts.parquet"   # from src/timeseries.py
 COLS = ["site_code", "hand_id", "player", "n_players", "position", "stakes_tier",
         "profit_bb", "vpip", "pfr", "timestamp", "time_zone", "time_reliable",
         "stakes_mismatch", "site_conflict"]
@@ -93,8 +94,16 @@ def build_headline(df: pd.DataFrame) -> tuple[pd.DataFrame, float, dict]:
     return head, float(six["profit_bb"].std()), test
 
 
-def build_hourly(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
-    """Hands per UTC hour per site (reliable timestamps only)."""
+def build_hourly(df: pd.DataFrame) -> tuple[pd.DataFrame, dict, str]:
+    """Hands per UTC hour per site.
+
+    Uses the complete counts from src/timeseries.py when they exist (every file,
+    no sampling lumps). Otherwise falls back to the 10% sample.
+    """
+    if HOURLY_ALL.exists():
+        hourly = pd.read_parquet(HOURLY_ALL)
+        hourly = hourly[(hourly["utc_hour"] >= "2009-07-01") & (hourly["utc_hour"] < "2009-07-24")]
+        return hourly, {}, "all files"
     t = (df[df["time_reliable"]].drop_duplicates(["site_code", "hand_id"])
            [["site_code", "timestamp", "time_zone"]].copy())
     t["offset"] = t["time_zone"].astype(str).map(TZ_OFFSET_JULY)
@@ -104,7 +113,7 @@ def build_hourly(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     hourly = (t.groupby(["utc_hour", t["site_code"].astype(str)]).size()
                 .rename("hands").reset_index())
     hourly = hourly[(hourly["utc_hour"] >= "2009-07-01") & (hourly["utc_hour"] < "2009-07-24")]
-    return hourly, unmapped
+    return hourly, unmapped, "10% sample"
 
 
 def main() -> None:
@@ -126,9 +135,10 @@ def main() -> None:
     print("  headline.csv:")
     print(head.round(2).to_string(index=False))
 
-    hourly, unmapped = build_hourly(df)
+    hourly, unmapped, hourly_source = build_hourly(df)
     hourly.to_parquet(OUT_DIR / "hourly.parquet", index=False)
-    print(f"  hourly.parquet: {len(hourly):,} rows; unmapped time zones: {unmapped or 'none'}")
+    print(f"  hourly.parquet: {len(hourly):,} rows from {hourly_source}; "
+          f"unmapped time zones: {unmapped or 'none'}")
 
     six = df[df["n_players"] == 6]
     summary = {
@@ -141,6 +151,7 @@ def main() -> None:
         "mean_cluster_inflation": float(head["cluster_inflation"].mean()),
         **test,
         "date_from": "2009-07-01", "date_to": "2009-07-23",
+        "hourly_source": hourly_source,
     }
     (OUT_DIR / "summary.json").write_text(json.dumps(summary, indent=2))
     print(f"  summary.json written\nDone in {time.time() - start:.0f}s")

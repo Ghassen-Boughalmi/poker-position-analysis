@@ -6,8 +6,9 @@ Runs every pipeline step in order, stopping at the first failure:
   2. ingest     src/ingest.py     stratified sample -> replay hands -> data/interim/hands/
   3. clean      src/clean.py      cleaning rules -> data/processed/hands.parquet
   4. entities   src/entities.py   entity resolution -> data/processed/hands_final.parquet
-  5. aggregate  src/aggregate.py  summary tables for the dashboard
-  6. tests      pytest            unit tests
+  5. timeseries src/timeseries.py hands per hour from ALL files (for the time series)
+  6. aggregate  src/aggregate.py  summary tables for the dashboard
+  7. tests      pytest            unit tests
 
 Usage:
     python run_pipeline.py                  # everything
@@ -23,7 +24,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-STEPS = ["download", "ingest", "clean", "entities", "aggregate", "tests"]
+STEPS = ["download", "ingest", "clean", "entities", "timeseries", "aggregate", "tests"]
 
 
 def command(step: str, fraction: float) -> list[str]:
