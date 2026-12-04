@@ -10,3 +10,4 @@ pytest
 notebook
 ipykernel
 pokerkit
+pycountry
