@@ -6,14 +6,24 @@ Python data, with no file access, so they are easy to unit-test.
 Key outputs per player:
   * position (SB, BB, UTG, ..., BTN) and postflop_order (1 = acts first
     after the flop, n = acts last, i.e. the button)
+  * profit: chips won or lost, found by REPLAYING the hand with the poker
+    rules (pokerkit). This is the same on every site and does not depend on
+    the 'winnings' field, which each site records differently (see
+    notebooks/01_data_quality.ipynb). Profit is before rake.
   * contributed: chips put into the pot, after uncalled bets are returned
-  * winnings and profit (= winnings - contributed); NaN if winnings unknown
   * vpip / pfr: pre-flop behaviour flags
 """
 from __future__ import annotations
 
 import math
 from datetime import datetime
+from decimal import Decimal
+
+from pokerkit import HandHistory
+
+# pokerkit needs a number for every stack. iPoker stacks are unknown (inf), so
+# they are replaced with a stack nobody could bet through.
+UNKNOWN_STACK = Decimal(10**9)
 
 
 def position_names(n: int) -> list[str]:
@@ -50,7 +60,12 @@ def contributions(hand: dict) -> list[float]:
     n = len(hand["players"])
     stacks = list(hand["starting_stacks"])
     antes = hand.get("antes") or [0] * n
-    blinds = hand.get("blinds_or_straddles") or [0] * n
+    # A negative value is an extra blind posted by that player (e.g. a player
+    # joining the table), so the amount posted is its absolute value.
+    blinds = [abs(b) for b in (hand.get("blinds_or_straddles") or [0] * n)]
+    if n == 2:
+        # Heads-up, the posts are reversed: p2 (the button) posts the small blind.
+        blinds = blinds[::-1]
 
     total = [float(a) for a in antes]               # chips already in the pot
     street = [min(float(b), stacks[i] - total[i]) for i, b in enumerate(blinds)]
@@ -106,6 +121,46 @@ def preflop_flags(actions: list[str], n: int, bb_index: int) -> tuple[list[bool]
     return vpip, pfr
 
 
+def _dec(x: float) -> Decimal:
+    """Convert a number from the file into an exact Decimal for pokerkit."""
+    return UNKNOWN_STACK if math.isinf(x) else Decimal(str(x))
+
+
+def replay_profits(hand: dict) -> list[float] | None:
+    """Replay the hand with pokerkit and return each player's profit.
+
+    pokerkit applies the real poker rules: blinds (including heads-up and
+    extra posts), uncalled bets, side pots, and showdowns (it evaluates the
+    shown cards to find the winner and splits tied pots).
+
+    Returns None when the hand can't be replayed, didn't finish, or the
+    profits don't sum to zero. Those hands are invalid and get dropped later.
+    """
+    n = len(hand["players"])
+    try:
+        history = HandHistory(
+            variant="NT",
+            ante_trimming_status=hand.get("ante_trimming_status", False),
+            antes=[_dec(a) for a in (hand.get("antes") or [0] * n)],
+            blinds_or_straddles=[_dec(b) for b in hand["blinds_or_straddles"]],
+            min_bet=_dec(hand.get("min_bet") or max(hand["blinds_or_straddles"])),
+            starting_stacks=[_dec(s) for s in hand["starting_stacks"]],
+            actions=list(hand.get("actions", [])),
+        )
+        state = None
+        for state in history:          # step through the hand action by action
+            pass
+    except Exception:
+        return None
+    if state is None or state.status:   # status True = hand still running
+        return None
+    start = [_dec(s) for s in hand["starting_stacks"]]
+    profits = [float(end - begin) for end, begin in zip(state.stacks, start)]
+    if abs(sum(profits)) > 1e-6:
+        return None
+    return profits
+
+
 def hand_timestamp(hand: dict) -> datetime | None:
     """Combine the year/month/day/time fields into one datetime (None if incomplete)."""
     try:
@@ -134,11 +189,10 @@ def hand_to_rows(hand: dict, meta: dict) -> list[dict]:
         return []
 
     if n == 2:
-        # Heads-up: the player posting the smaller blind is the button.
-        sb_index = blinds.index(min(blinds))
-        names = ["BTN/SB" if i == sb_index else "BB" for i in range(n)]
-        order = [2 if i == sb_index else 1 for i in range(n)]
-        bb_index = 1 - sb_index
+        # Heads-up: p1 is the big blind, p2 is the button (and posts the small blind).
+        names = ["BB", "BTN/SB"]
+        order = [1, 2]                       # the big blind acts first after the flop
+        bb_index = 0
     else:
         names = position_names(n)
         order = list(range(1, n + 1))        # p1 (SB) acts first after the flop
@@ -146,6 +200,7 @@ def hand_to_rows(hand: dict, meta: dict) -> list[dict]:
 
     actions = hand.get("actions", [])
     contributed = contributions(hand)
+    profits = replay_profits(hand)
     winnings = hand.get("winnings")
     finishing = hand.get("finishing_stacks")
     vpip, pfr = preflop_flags(actions, n, bb_index)
@@ -156,7 +211,6 @@ def hand_to_rows(hand: dict, meta: dict) -> list[dict]:
 
     rows = []
     for i, player in enumerate(players):
-        won = float(winnings[i]) if winnings is not None else math.nan
         rows.append({
             **meta,
             "hand_id": hand.get("hand"),
@@ -174,8 +228,8 @@ def hand_to_rows(hand: dict, meta: dict) -> list[dict]:
             "big_blind": float(big_blind),
             "starting_stack": float(hand["starting_stacks"][i]),
             "contributed": contributed[i],
-            "winnings": won,
-            "profit": won - contributed[i],
+            "profit": profits[i] if profits is not None else math.nan,
+            "winnings_reported": float(winnings[i]) if winnings is not None else math.nan,
             "finishing_stack": float(finishing[i]) if finishing is not None else math.nan,
             "vpip": vpip[i],
             "pfr": pfr[i],
@@ -183,5 +237,6 @@ def hand_to_rows(hand: dict, meta: dict) -> list[dict]:
             "ended_preflop": ended_preflop,
             "stack_known": stack_known,
             "winnings_missing": winnings is None,
+            "replay_ok": profits is not None,
         })
     return rows

@@ -72,10 +72,10 @@ def parse_file(name: str) -> tuple[pd.DataFrame, int]:
 # that happens to be empty in one folder (e.g. seat_count, which only some sites
 # record) is saved as type "null" there, and the files can't be read together.
 FLOAT_COLS = ["seat_count", "big_blind", "starting_stack", "contributed",
-              "winnings", "profit", "finishing_stack"]
+              "winnings_reported", "profit", "finishing_stack"]
 INT_COLS = ["hand_id", "n_players", "postflop_order"]
 BOOL_COLS = ["vpip", "pfr", "went_to_showdown", "ended_preflop",
-             "stack_known", "winnings_missing"]
+             "stack_known", "winnings_missing", "replay_ok"]
 # Few distinct values -> stored as categories (small and fast).
 CATEGORY_COLS = ["site_code", "stakes_label", "position", "venue", "currency",
                  "currency_symbol", "time_zone"]
