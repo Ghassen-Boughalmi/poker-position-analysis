@@ -112,6 +112,10 @@ def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     df = load()
     print(f"Loaded {len(df):,} rows")
+    if df.empty or (df["n_players"] == 6).sum() == 0:
+        raise SystemExit("No usable 6-player rows after the entity checks. Look at "
+                         "data/processed/entity_report.csv for unmatched sites or stakes "
+                         "mismatches, fix them in src/entities.py, and rerun entities.py.")
 
     cells = build_cells(df)
     cells.to_parquet(OUT_DIR / "cells.parquet", index=False)
