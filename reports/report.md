@@ -8,8 +8,14 @@
 
 ## Summary
 
-> **[RESULTS: fill in]** 3–4 sentences: the question, the data, the headline result (best vs worst
-> seat in bb/100, with the significance test) and the main behavioural finding.
+This project asks whether a poker player's seat at the table changes how much they win. A
+reproducible Python pipeline turned 2.2 million real online no-limit hold'em hands (July 2009, six
+sites) into an analysis-ready dataset, replaying every hand with the rules of poker because the
+sites recorded winnings inconsistently. In 6-player games the win rate rises steadily from the big
+blind (**−39.4 bb/100**) to the button (**+25.1 bb/100**), a gap of 64 bb/100 that is highly
+significant (Wald χ²(5) = 2,862, p < 0.001) and holds across every stake level, every site with
+enough data, and after controlling for table size. Players also adapt: they play 31% more hands
+from the button than from the first seat to act.
 
 ---
 
@@ -90,16 +96,19 @@ rake. Profit is therefore measured **before rake**.
 ### 3.3 Cleaning (`clean.py`)
 Each rule comes from an audit finding, and its effect is logged per site in `cleaning_log.csv`.
 
-| Rule | Problem | Action | **[RESULTS: rows/hands affected]** |
+| Rule | Problem | Action | Rows affected |
 |---|---|---|---|
-| R1 | Hand can't be replayed (unfinished/invalid) | drop | … |
-| R2 | Exact duplicate rows (hand stored twice) | keep one | … |
-| R3 | One hand number shared by different hands | drop | … |
-| R4 | No chips in the pot (a single blind returned) | drop | … |
-| R5 | Unknown stacks (iPoker, `inf`) | set to missing, flag | … |
-| R6 | Missing table capacity (4 of 6 sites) | impute from max players seen at that table, flag | … |
-| R7 | Timestamps without a time zone (iPoker) | flag as not comparable | … |
+| R1 | Hand can't be replayed (unfinished/invalid) | drop | 147,371 rows (25,424 hands, 1.3%) |
+| R2 | Exact duplicate rows (hand stored twice) | keep one | 745 rows |
+| R3 | One hand number shared by different hands | drop | 159 rows (13 hands) |
+| R4 | No chips in the pot (a single blind returned) | drop | 3,104 rows (621 hands) |
+| R5 | Unknown stacks (iPoker, `inf`) | set to missing, flag | 2,893,411 rows (574,985 hands) |
+| R6 | Missing table capacity | impute from max players seen at that table, flag | 6,536,662 rows (1,102,320 hands) |
+| R7 | Timestamps without a time zone (iPoker) | flag as not comparable | 2,893,411 rows |
 | R8 | — | add profit in big blinds, position groups, table type | — |
+
+Only 1.3% of rows had to be removed. After cleaning, **11.5 million player-rows from 1.97 million
+hands and 151,802 players** remain.
 
 ### 3.4 Entity resolution (`entities.py`)
 | Step | Mismatch | Resolution |
@@ -109,7 +118,12 @@ Each rule comes from an audit finding, and its effect is logged per site in `cle
 | E3 | Stakes label vs actual big blind | `50NLH` must mean a 0.50 big blind; mismatches flagged |
 | E4 | Currency field vs currency symbol | Converted to ISO 4217 codes (USD, EUR, …); conflicts flagged |
 
-**[RESULTS: unmatched values / conflicts found, from entity_report.csv]**
+**Outcome:** every venue name and file-name prefix matched its folder's site, so there were
+**no site conflicts and no unmatched names**. Four of the six sites resolved to an ISO country code:
+Isle of Man (IM), Guernsey (GG, via the Alderney alias), Canada (CA, from "Kahnawake, Canada") and
+Gibraltar (GI). The two networks were left blank by design. **1,984 rows (0.02%)** had a big blind
+that didn't match their stakes label (for example a $0.10 big blind in a 25NL folder) and were
+excluded from the analysis.
 
 ## 4. Methods (`notebooks/02_analysis.ipynb`)
 
@@ -128,38 +142,112 @@ Each rule comes from an audit finding, and its effect is logged per site in `cle
   and a logistic regression of VPIP on seat, stakes and site (odds ratios relative to UTG).
 * **Robustness:** without iPoker, results winsorised at the 0.5th/99.5th percentiles, by stake level,
   by site.
-* **Time series:** hands per hour in UTC (time zones converted with July 2009 summer-time offsets;
-  iPoker excluded), daily and weekly patterns, and a SARIMA(1,0,1)(1,1,1)₂₄ model trained on
-  1–19 July and tested on 20–23 July against a seasonal-naive ("same hour yesterday") baseline.
+* **Time series:** a first version counted hands per hour from the 10% file sample. That failed:
+  each file is a block of ~1,000 hands from one table and one stretch of time, so the counts came
+  in lumps that reflected which files were sampled, and a forecast lost to a naive baseline. The
+  final version (`timeseries.py`) counts **every hand in every file** (13.9 million, iPoker
+  excluded), converts time zones to UTC with July 2009 summer-time offsets, and keeps only the
+  longest run of days whose volume is 60–160% of a typical day, because the dataset's collection
+  volume halves around 9 July and collapses after 20 July. That leaves **9–20 July**. The daily
+  rhythm is each hour's share of the day's hands, averaged over days. A SARIMA(1,0,1)(1,1,1)₂₄
+  model on log(1 + hands) is evaluated with **rolling-origin** testing: for each of the last 5 days
+  it is trained on all earlier hours and forecasts the next 24, and it is compared with "same hour
+  yesterday" and "7-day average of the same hour".
 
 ## 5. Results
 
 ### 5.1 Win rate by seat
 ![Win rate by seat](figures/winrate_by_position.png)
 
-**[RESULTS: fill in]** table of bb/100 with 95% CIs per seat; how much the clustered SEs widen
-the intervals compared with naive SEs; which seats are significantly positive or negative.
+6-player hands: 3,605,268 player-hands from 92,207 players (600,878 hands per seat).
+
+| Seat | SB | BB | UTG | HJ | CO | BTN |
+|---|---|---|---|---|---|---|
+| bb/100 | −22.4 | −39.4 | +8.3 | +12.4 | +16.1 | **+25.1** |
+| 95% CI | −24.4 to −20.4 | −41.5 to −37.3 | +6.4 to +10.1 | +10.5 to +14.3 | +14.1 to +18.0 | +22.9 to +27.2 |
+
+The win rate rises at every step from the big blind to the button. Both blinds lose and all four
+other seats win, each significantly (no interval crosses zero). The six values sum to zero, as they
+must before rake, which is a useful check on the profit calculation. Clustering by player widens
+the standard errors by only about 1% (factor 1.00–1.03), because a hand's result is dominated by
+card luck rather than by who is playing.
 
 ### 5.2 Significance
-**[RESULTS: fill in]** Wald χ²(5) and p-value; Kruskal–Wallis H and p-value; button vs other seats.
+* **Wald test** that all six seats are equal: χ²(5) = 2,862, p < 0.001.
+* **Kruskal–Wallis:** H = 575,615, p < 0.001.
+* **Button vs each seat** (bb/100, clustered SEs): vs BB +64.5 (z = 42.1), vs SB +47.4 (z = 31.7),
+  vs UTG +16.8 (z = 11.7), vs HJ +12.6 (z = 8.6), vs CO +9.0 (z = 6.0). All p < 0.001, so even the
+  neighbouring cutoff seat is measurably worse than the button.
 
 ### 5.3 Controlling for stakes, site and table size
-**[RESULTS: fill in]** regression coefficients for Blinds / Middle / Late vs Early, and whether
-the position effect survives the controls.
+All table sizes from 3 to 10 players (30% sample of hands, 3,799,052 rows), relative to early position:
+
+| Term | bb/100 | 95% CI |
+|---|---|---|
+| Blinds | −37.2 | −39.3 to −35.1 |
+| Middle | +5.0 | +2.5 to +7.4 |
+| Late | +11.3 | +9.1 to +13.4 |
+| Players at the table (per extra player) | −1.7 | −2.2 to −1.2 |
+
+The position effect keeps the same order at every table size. The stake and site coefficients are
+all about 0 (largest |coef| = 1.0, all p > 0.7). That is expected, not a finding: before rake,
+every hand's profits sum to zero, and everyone in a hand shares its stakes and site, so their
+average profit must be zero. The stake-by-stake and site-by-site comparisons in 5.5 are therefore
+the stronger robustness check.
 
 ### 5.4 Behaviour
 ![VPIP and PFR by seat](figures/vpip_pfr_by_position.png)
 
-**[RESULTS: fill in]** VPIP/PFR by seat; odds ratios from the logistic regression.
+| Seat | SB | BB | UTG | HJ | CO | BTN |
+|---|---|---|---|---|---|---|
+| VPIP % | 29.8 | 19.3 | 22.7 | 24.1 | 27.1 | 29.7 |
+| PFR % | 11.8 | 6.2 | 14.2 | 14.8 | 16.5 | 18.3 |
+
+From UTG to the button, players get steadily looser (VPIP 22.7% → 29.7%) and more aggressive
+(PFR 14.2% → 18.3%). The logistic regression (500,000 rows, controlling for stakes and site) gives
+odds ratios against UTG of 1.09 (HJ), 1.26 (CO) and **1.43 (BTN)**, all p < 0.001. The small blind
+plays often (29.8%) but raises rarely, because completing half a bet is cheap. The big blind's
+VPIP is lowest (19.3%) because checking for free doesn't count as entering the pot voluntarily.
 
 ### 5.5 Robustness
-**[RESULTS: fill in]** whether the pattern holds without iPoker, winsorised, by stakes and by site.
+| Seat | Main | Without iPoker | Winsorised (0.5–99.5%) |
+|---|---|---|---|
+| SB | −22.4 | −22.2 | −21.7 |
+| BB | −39.4 | −39.2 | −39.3 |
+| UTG | +8.2 | +7.4 | +8.1 |
+| HJ | +12.4 | +12.1 | +11.7 |
+| CO | +16.1 | +16.1 | +14.9 |
+| BTN | +25.1 | +25.9 | +22.9 |
+
+The result barely moves when iPoker (unknown stacks) is removed or extreme hands are capped. By
+stake level, the button is the best seat and the big blind the worst at every tier (micro +27.0 /
+−36.7, low +22.0 / −39.1, mid +24.9 / −42.7, high +26.2 / −42.0). The same holds on every site
+with enough 6-player hands (button +20.0 to +31.6). Ongame is the exception in data, not in
+result: it has only 174 six-player rows, so it was left out of the site comparison.
 
 ### 5.6 When people play
 ![Hands per hour](figures/hands_per_hour.png)
 ![Forecast](figures/forecast.png)
 
-**[RESULTS: fill in]** peak and quiet hours (UTC); weekday pattern; SARIMA vs seasonal-naive MAE/MAPE.
+13.9 million hands were counted. The steady period, 9–20 July, contains 5.5 million of them.
+
+* **Daily rhythm:** play peaks in the late afternoon and evening UTC, at **16:00 UTC, with 5.0% of
+  the day's hands**, and is quietest at **07:00 UTC (2.9%)**, a 1.7× swing. That fits a player base
+  concentrated in Europe and North America.
+* **Weekdays:** with only 12 days, each weekday appears once or twice, so the weekday averages
+  (lowest Monday, highest Thursday to Saturday) are indicative only.
+* **Forecast** (rolling origin, 5 test days, mean absolute error in hands per hour):
+
+| Model | MAE | MAPE |
+|---|---|---|
+| **SARIMA** | **3,395** | **19.6%** |
+| Same hour yesterday | 4,011 | 23.1% |
+| 7-day average of the same hour | 4,177 | 23.8% |
+
+SARIMA has the lowest average error, **15% below the best baseline**. It was the best model on 2 of
+the 5 test days and never the worst, so it is the most consistent rather than better every day. A
+convergence warning on one fit and the short history (12 days) are reasons to treat the forecast
+as a demonstration of method rather than an operational tool.
 
 ## 6. Dashboard
 
@@ -191,6 +279,9 @@ measured on the full data, so they aren't overconfident.
 * **Anonymised players:** IDs are per site, so a person can't be followed across sites.
 * **iPoker:** stacks and time zones are unknown; handled by flagging, robustness checks and
   exclusion from the time series.
+* **Uneven data collection over time:** the dataset's daily volume halves around 9 July and
+  collapses after 20 July, so the time series uses only 12 days, and weekday effects can't be
+  estimated reliably.
 * **Observational data:** seat is assigned by rotation, which is close to random, but player skill
   and table selection can still differ between games.
 
@@ -206,7 +297,19 @@ measured on the full data, so they aren't overconfident.
 
 ## 9. Conclusion
 
-> **[RESULTS: fill in]** 3–5 sentences answering the five questions from section 1.
+1. **Seat matters a lot.** In 6-player games the win rate rises from −39.4 bb/100 in the big blind
+   to +25.1 on the button.
+2. **It isn't luck.** The differences are highly significant even with player-clustered errors;
+   even the cutoff is measurably worse than the button.
+3. **It holds with controls**: across table sizes, stake levels and sites.
+4. **Players respond to position**, playing and raising more often the later they act, which is
+   exactly the adjustment poker theory recommends.
+5. **Traffic has a clear daily rhythm**, peaking in the European evening. A seasonal model forecasts
+   it about 15% better than simple baselines, although the dataset's uneven collection limits how
+   far the time series can be pushed.
+
+The practical message for a player is the textbook one, now measured on real games: the blinds are
+a cost of playing, and the money is won from late position.
 
 ## References
 
