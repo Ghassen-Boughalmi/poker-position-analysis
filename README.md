@@ -12,22 +12,22 @@ affects their win rate and behaviour. The results are presented in an interactiv
 
 ## Key findings
 
-> Fill in from `notebooks/02_analysis.ipynb` and the output of `src/aggregate.py`.
+**Yes, seat position strongly affects results.** Win rate in 6-player hands (3.6 million player-hands, 92,207 players):
 
 | Seat | Win rate (bb/100) | 95% CI |
 |---|---|---|
-| SB | … | … |
-| BB | … | … |
-| UTG | … | … |
-| HJ | … | … |
-| CO | … | … |
-| BTN | … | … |
+| SB (small blind) | −22.4 | −24.4 to −20.4 |
+| BB (big blind) | −39.4 | −41.5 to −37.3 |
+| UTG | +8.3 | +6.4 to +10.1 |
+| HJ | +12.4 | +10.5 to +14.3 |
+| CO | +16.1 | +14.1 to +18.0 |
+| BTN (button) | **+25.1** | +22.9 to +27.2 |
 
-* **Position effect:** …
-* **Statistical significance:** Wald test χ²(5) = …, p = …
-* **Controlling for stakes, site and table size (regression):** …
-* **Behaviour:** players enter … % of pots from UTG vs … % from the button
-* **Time series:** traffic peaks at … UTC; the SARIMA forecast had MAE … vs … for the seasonal-naive baseline
+* **Position effect:** the win rate rises at every seat from the big blind to the button, a 64 bb/100 gap.
+* **Statistical significance:** Wald test χ²(5) = 2,862, p < 0.001 (player-clustered standard errors); every seat differs from the button, even the cutoff (+9.0 bb/100, z = 6.0).
+* **With controls (regression, all table sizes):** relative to early position, blinds −37.2, middle +5.0, late +11.3 bb/100 (all p < 0.001). The pattern holds at every stake level and on every site with enough data, and without iPoker.
+* **Behaviour:** players enter 22.7% of pots from UTG vs 29.7% from the button (odds ratio 1.43) and raise more often too (14.2% → 18.3%).
+* **Time series:** counted from all 13.9M hands (iPoker excluded); traffic peaks at 16:00 UTC and is quietest at 07:00 UTC. In a rolling-origin test, a SARIMA model forecast hourly traffic with 15% lower error than the best baseline (MAE 3,395 vs 4,011 hands/hour).
 
 *bb/100 = big blinds won per 100 hands, the standard poker win-rate measure. Profit is before rake.*
 
@@ -44,7 +44,7 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1          # Mac/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 
-python run_pipeline.py                # download -> ingest -> clean -> entities -> aggregate -> tests
+python run_pipeline.py                # download -> ingest -> clean -> entities -> timeseries -> aggregate -> tests
 streamlit run dashboard/app.py        # open the dashboard
 ```
 
@@ -87,6 +87,7 @@ data/processed/hands.parquet  + cleaning_log.csv
         │  src/entities.py    entity resolution E1–E4 + site reference table (ISO codes)
         ▼
 data/processed/hands_final.parquet  + entity_report.csv
+        │  src/timeseries.py  hands per hour from ALL files (time series)
         │  src/aggregate.py   small summary tables
         ▼
 data/processed/dashboard/  ──►  dashboard/app.py (Streamlit)
@@ -116,8 +117,9 @@ data/processed/dashboard/  ──►  dashboard/app.py (Streamlit)
 * **OLS regression** of profit on position group, stakes, site and table size (player-clustered SEs)
 * VPIP/PFR by position and a **logistic regression** of VPIP on position (odds ratios)
 * **Robustness:** without iPoker, winsorised results, by stake level, by site
-* **Time series:** hands per hour (UTC), daily/weekly seasonality, **SARIMA forecast** tested
-  against a seasonal-naive baseline
+* **Time series:** hands per hour (UTC) counted from **all** files (`src/timeseries.py`), restricted
+  to the period with steady data collection (9–20 July), daily rhythm, and a **SARIMA forecast**
+  evaluated with rolling-origin testing against two baselines
 
 `notebooks/01_data_quality.ipynb` documents the data audit that led to every cleaning rule.
 
@@ -139,7 +141,7 @@ data/processed/dashboard/  ──►  dashboard/app.py (Streamlit)
 
 ```
 ├── run_pipeline.py          one command to rebuild everything
-├── src/                     download, ingest, parsing, clean, entities, aggregate (+ inspection scripts)
+├── src/                     download, ingest, parsing, clean, entities, timeseries, aggregate (+ inspection scripts)
 ├── tests/                   pytest unit tests (parsing edge cases, entity matching)
 ├── notebooks/               01_data_quality.ipynb, 02_analysis.ipynb
 ├── dashboard/app.py         Streamlit dashboard
